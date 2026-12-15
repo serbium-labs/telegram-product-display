@@ -1,13 +1,30 @@
 # telegram-product-display
 
+## Local setup
+
+Install dependencies and copy `.env.example` to `.env`. Set a random
+`JWT_SECRET` with at least 32 characters and sufficient entropy. Never commit
+`.env` or put real credentials in `.env.example`.
+
+```bash
+npm ci
+npm run db:migrate
+npm run db:import-catalog
+npm run admin:create -- --username admin
+npm run dev
+```
+
+Open the storefront at `/` and the administrator interface at `/admin`.
+
 ## SQLite catalog import
 
 The first database stage adds a versioned SQLite schema without changing the
 public JSON-backed catalog. Set `SQLITE_DATABASE_PATH` to the desired database
 file (the default is `data/app.sqlite`) and run:
 
+The import command is idempotent and can be run repeatedly:
+
 ```bash
-npm run db:migrate
 npm run db:import-catalog
 ```
 
@@ -42,3 +59,29 @@ access tokens.
 `POST /api/v1/admin/auth/sessions/revoke-all` accepts `keepCurrent=true` to
 keep the calling session; the default revokes every session, including the
 calling one.
+
+## Production and Docker
+
+Production requires:
+
+- `NODE_ENV=production`;
+- `JWT_SECRET` with at least 32 high-entropy characters;
+- `COOKIE_SECURE=true`;
+- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_TARGET_USERNAME`, and an HTTPS
+  `PUBLIC_APP_URL` when purchase handoff is enabled;
+- persistent storage for `SQLITE_DATABASE_PATH` and `GALLERY_ROOT_PATH`.
+
+The Docker image runs the compiled, idempotent migration/import command before
+starting the server. On a fresh persistent volume it imports the packaged
+JSON and gallery data; on later restarts it does not overwrite existing
+runtime rows or remove images. The Compose configuration persists SQLite in
+`app-runtime-data` and mounts `./data` for the catalog/image storage. Keep
+both the SQLite files (`.sqlite`, `-wal`, `-shm`) and `data/gallery` in backups.
+
+For backup, stop writes or stop the container, then copy the SQLite database
+including its WAL/SHM companions and the complete gallery directory. Restore
+the database and gallery together before starting the service. Run
+`npm run db:import-catalog` only when intentionally importing missing source
+rows; it does not overwrite changed runtime records.
+
+The server exposes `GET /api/health` for a basic container smoke check.

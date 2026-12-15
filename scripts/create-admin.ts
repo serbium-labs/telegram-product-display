@@ -1,6 +1,6 @@
 import 'dotenv/config';
 
-import readline from 'node:readline/promises';
+import readline from 'node:readline';
 import { stdin as input, stdout as output } from 'node:process';
 
 import { z } from 'zod';
@@ -32,12 +32,50 @@ if (!usernameResult.success) {
   );
 }
 
-const terminal = readline.createInterface({ input, output });
-const password = await terminal.question('Password: ', { hideEchoBack: true });
-const confirmation = await terminal.question('Confirm password: ', {
-  hideEchoBack: true,
-});
-terminal.close();
+function readHidden(prompt: string): Promise<string> {
+  if (!input.isTTY) {
+    const terminal = readline.createInterface({ input, output });
+    return new Promise((resolve): void => {
+      terminal.question(prompt, (answer: string): void => {
+        terminal.close();
+        resolve(answer);
+      });
+    });
+  }
+
+  return new Promise((resolve): void => {
+    let value = '';
+    const onData = (chunk: Buffer): void => {
+      for (const character of chunk.toString()) {
+        if (character === '\u0003') {
+          input.setRawMode(false);
+          input.removeListener('data', onData);
+          output.write('\n');
+          process.exit(130);
+        }
+        if (character === '\r' || character === '\n') {
+          input.setRawMode(false);
+          input.removeListener('data', onData);
+          output.write('\n');
+          resolve(value);
+          continue;
+        }
+        if (character === '\u007f') {
+          value = value.slice(0, -1);
+          continue;
+        }
+        value += character;
+      }
+    };
+    output.write(prompt);
+    input.setRawMode(true);
+    input.resume();
+    input.on('data', onData);
+  });
+}
+
+const password = await readHidden('Password: ');
+const confirmation = await readHidden('Confirm password: ');
 
 if (!passwordSchema.safeParse(password).success || password !== confirmation) {
   throw new Error('Password must be 12-512 characters and match confirmation');

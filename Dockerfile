@@ -30,4 +30,4 @@ USER node
 
 EXPOSE 3000
 
-CMD ["node", "dist-server/server/index.js"]
+CMD ["sh", "-c", "node dist-server/scripts/migrate-catalog.js && node dist-server/server/index.js"]
