@@ -99,8 +99,8 @@ export function importCatalog(
   const importTransaction = database.transaction((): void => {
     const insertItem = database.prepare(`
       INSERT OR IGNORE INTO catalog_items
-        (id, name, description, amount_minor, currency, painted_at, asset_key, is_visible, created_at, updated_at)
-      VALUES (@id, @name, @description, @amountMinor, @currency, @paintedAt, @assetKey, 1, @now, @now)
+        (id, name, description, amount_minor, currency, painted_at, asset_key, is_visible, revision, created_at, updated_at)
+      VALUES (@id, @name, @description, @amountMinor, @currency, @paintedAt, @assetKey, 1, 1, @now, @now)
     `);
     const insertImage = database.prepare(`
       INSERT OR IGNORE INTO catalog_images

@@ -8,10 +8,10 @@ import path from 'node:path';
 
 import type { ApiErrorResponse } from '../src/types/catalog.js';
 import { createCatalogRouter } from './catalog/catalog-router.js';
-import {
-  loadCatalogRepository,
-  type CatalogRepositoryResult,
-} from './catalog/catalog-repository.js';
+import type { CatalogRepositoryResult } from './catalog/catalog-repository.js';
+import { CatalogLoadError } from './catalog/catalog-errors.js';
+import { SQLiteCatalogRepository } from './catalog/sqlite-catalog-repository.js';
+import { createAdminCatalogRouter } from './catalog/admin-catalog-router.js';
 import { resolveCatalogPaths, type CatalogPaths } from './config.js';
 import {
   resolvePurchaseConfiguration,
@@ -69,6 +69,24 @@ function resolveOptionalAuthConfiguration(
   return resolveAuthConfiguration();
 }
 
+function createSQLiteCatalogResult(
+  database: SQLiteDatabase,
+  galleryRootPath: string,
+): CatalogRepositoryResult {
+  const repository = new SQLiteCatalogRepository(database, galleryRootPath);
+
+  if (!repository.isAvailable()) {
+    return {
+      ok: false,
+      error: new CatalogLoadError(
+        'SQLite catalog is empty; import is required',
+      ),
+    };
+  }
+
+  return { ok: true, repository };
+}
+
 function isJsonSyntaxError(error: unknown): boolean {
   if (!(error instanceof SyntaxError)) {
     return false;
@@ -123,12 +141,6 @@ function sendClientEntry(
 export function createApp(dependencies: AppDependencies = {}): Express {
   const app: Express = express();
   const catalogPaths: CatalogPaths = resolveCatalogPaths();
-  const catalogRepositoryResult: CatalogRepositoryResult =
-    dependencies.catalogRepositoryResult ??
-    loadCatalogRepository(
-      catalogPaths.catalogFilePath,
-      catalogPaths.galleryRootPath,
-    );
   const hasInjectedPurchaseConfiguration: boolean =
     Object.prototype.hasOwnProperty.call(dependencies, 'purchaseConfiguration');
   const purchaseConfiguration: PurchaseConfiguration | null =
@@ -139,6 +151,9 @@ export function createApp(dependencies: AppDependencies = {}): Express {
     dependencies.database ??
     openMigratedDatabase(resolveDatabasePath(process.env.SQLITE_DATABASE_PATH));
   const authConfiguration = resolveOptionalAuthConfiguration(dependencies);
+  const catalogRepositoryResult: CatalogRepositoryResult =
+    dependencies.catalogRepositoryResult ??
+    createSQLiteCatalogResult(database, catalogPaths.galleryRootPath);
 
   app.disable('x-powered-by');
   app.use(setSecurityHeaders);
@@ -150,6 +165,13 @@ export function createApp(dependencies: AppDependencies = {}): Express {
 
   if (authConfiguration !== null) {
     app.use(createAdminAuthRouter(database, authConfiguration));
+    app.use(
+      createAdminCatalogRouter(
+        database,
+        authConfiguration,
+        new SQLiteCatalogRepository(database, catalogPaths.galleryRootPath),
+      ),
+    );
   }
 
   app.get(

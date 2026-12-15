@@ -6,7 +6,7 @@ import type {
   ItemDetails,
 } from '../../src/types/catalog.js';
 import type {
-  CatalogRepository,
+  CatalogRepositoryPort,
   CatalogRepositoryResult,
 } from './catalog-repository.js';
 
@@ -24,7 +24,7 @@ interface ImageRouteParameters extends ItemRouteParameters {
 function getRepository(
   repositoryResult: CatalogRepositoryResult,
   response: Response<ApiErrorResponse>,
-): CatalogRepository | null {
+): CatalogRepositoryPort | null {
   if (!repositoryResult.ok) {
     response
       .status(CATALOG_UNAVAILABLE_STATUS_CODE)
@@ -47,7 +47,7 @@ export function createCatalogRouter(
       _request: Request,
       response: Response<CatalogResponse | ApiErrorResponse>,
     ): void => {
-      const repository: CatalogRepository | null = getRepository(
+      const repository: CatalogRepositoryPort | null = getRepository(
         repositoryResult,
         response,
       );
@@ -66,7 +66,7 @@ export function createCatalogRouter(
       request: Request<ItemRouteParameters>,
       response: Response<ItemDetails | ApiErrorResponse>,
     ): void => {
-      const repository: CatalogRepository | null = getRepository(
+      const repository: CatalogRepositoryPort | null = getRepository(
         repositoryResult,
         response,
       );
@@ -95,7 +95,7 @@ export function createCatalogRouter(
       request: Request<ImageRouteParameters>,
       response: Response<ApiErrorResponse>,
     ): void => {
-      const repository: CatalogRepository | null = getRepository(
+      const repository: CatalogRepositoryPort | null = getRepository(
         repositoryResult,
         response,
       );

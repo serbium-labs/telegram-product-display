@@ -1,7 +1,8 @@
 import type { SQLiteDatabase } from './database.js';
 
 const INITIAL_SCHEMA_VERSION = 0;
-const LATEST_SCHEMA_VERSION = 2;
+const LATEST_SCHEMA_VERSION = 3;
+const REVISION_MIGRATION_VERSION = 3;
 
 const INITIAL_SCHEMA_SQL = `
 CREATE TABLE admin_users (
@@ -108,6 +109,13 @@ const MIGRATIONS: readonly Migration[] = [
         ON auth_refresh_tokens(family_id, created_at);
     `,
   },
+  {
+    version: 3,
+    sql: `
+      ALTER TABLE catalog_items ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0);
+      CREATE INDEX catalog_items_revision_idx ON catalog_items(id, revision);
+    `,
+  },
 ];
 
 function readUserVersion(database: SQLiteDatabase): number {
@@ -136,6 +144,16 @@ export function applyDatabaseMigrations(database: SQLiteDatabase): void {
 
   const runMigrations = database.transaction((): void => {
     pendingMigrations.forEach((migration: Migration): void => {
+      const columns = database.pragma('table_info(catalog_items)') as Array<{
+        name: string;
+      }>;
+      const revisionMigrationComplete =
+        migration.version === REVISION_MIGRATION_VERSION &&
+        columns.some((column): boolean => column.name === 'revision');
+      if (revisionMigrationComplete) {
+        database.pragma(`user_version = ${migration.version}`);
+        return;
+      }
       database.exec(migration.sql);
       database.pragma(`user_version = ${migration.version}`);
     });

@@ -16,6 +16,12 @@ existing item IDs and image relationships, and uses an idempotent transaction.
 Existing database rows are not overwritten on repeated imports. Keep the
 SQLite file and its `-wal`/`-shm` files on persistent Docker storage.
 
+After import, SQLite is the only runtime catalog source. If the database is
+empty, the server reports the catalog as unavailable; it does not silently
+fall back to JSON. Public catalog reads return visible items only. The admin
+catalog API can list hidden items and uses `If-Match-Revision` for optimistic
+locking on PATCH, hide, and show operations.
+
 ## Administrator authentication
 
 Set `JWT_SECRET` to a random value of at least 32 characters. In production,

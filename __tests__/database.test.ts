@@ -20,7 +20,7 @@ const FIRST_IMPORT_TIME = 100;
 const SECOND_IMPORT_TIME = 200;
 const THIRD_IMPORT_TIME = 300;
 const EXPECTED_SCHEMA_VERSION = databaseSchemaVersion;
-const UPGRADED_SCHEMA_VERSION = 2;
+const UPGRADED_SCHEMA_VERSION = 3;
 
 function createDatabase(): SQLiteDatabase {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-shop-db-'));
@@ -70,7 +70,7 @@ describe('SQLite database layer', (): void => {
     database.close();
   });
 
-  it('upgrades a version 1 database to version 2', (): void => {
+  it('upgrades a version 1 database to version 3', (): void => {
     const database = createDatabase();
     database.exec('DROP TABLE auth_refresh_tokens');
     database.pragma('user_version = 1');
