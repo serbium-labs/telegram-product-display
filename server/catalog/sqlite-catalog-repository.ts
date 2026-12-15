@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
 
 import type {
   CatalogItemSummary,
@@ -14,6 +16,16 @@ const MEDIA_ROUTE_PREFIX = '/media/items';
 const PREVIEW_ORDINAL = 0;
 const HIDDEN_ITEM_FILTER = ' AND i.is_visible = 1';
 const IMAGE_FILE_NAME_PATTERN = /^(0|[1-9][0-9]*)\.webp$/u;
+const BYTES_PER_MEBIBYTE = 1_048_576;
+const MAXIMUM_IMAGE_SIZE_MEBIBYTES = 5;
+const MAXIMUM_IMAGE_BYTES = MAXIMUM_IMAGE_SIZE_MEBIBYTES * BYTES_PER_MEBIBYTE;
+const MAXIMUM_IMAGE_WIDTH = 10_000;
+const MAXIMUM_IMAGE_HEIGHT = 10_000;
+const MAXIMUM_IMAGE_PIXELS = 25_000_000;
+const WEBP_HEADER_LENGTH = 12;
+const RIFF_HEADER = 'RIFF';
+const WEBP_HEADER_OFFSET = 8;
+const WEBP_HEADER = 'WEBP';
 
 interface CatalogItemRow {
   id: string;
@@ -85,6 +97,14 @@ export type CatalogMutationResult =
       readonly oldRevision: number;
     }
   | { readonly ok: false; readonly reason: 'not_found' | 'conflict' };
+
+export interface ImageMutationResult {
+  readonly id: number;
+  readonly ordinal: number;
+  readonly byteSize: number;
+  readonly mimeType: string;
+  readonly revision: number;
+}
 
 function money(row: CatalogItemRow): Money {
   return { amountMinor: row.amount_minor, currency: row.currency };
@@ -319,6 +339,232 @@ export class SQLiteCatalogRepository {
       expectedRevision,
       now,
     );
+  }
+
+  public async uploadImage(
+    itemId: string,
+    buffer: Buffer,
+    mimeType: string,
+    expectedRevision: number,
+    now: number,
+  ): Promise<ImageMutationResult | null> {
+    const item = this.getItemRow(itemId, false);
+    if (item === undefined) {
+      return null;
+    }
+    if (item.revision !== expectedRevision) {
+      throw new Error('Catalog item revision conflict');
+    }
+    if (mimeType !== 'image/webp' || buffer.byteLength > MAXIMUM_IMAGE_BYTES) {
+      throw new Error('Invalid image upload');
+    }
+
+    const hasWebpHeader =
+      buffer.length >= WEBP_HEADER_LENGTH &&
+      buffer.toString('ascii', 0, RIFF_HEADER.length) === RIFF_HEADER &&
+      buffer.toString('ascii', WEBP_HEADER_OFFSET, WEBP_HEADER_LENGTH) ===
+        WEBP_HEADER;
+    const metadata = await sharp(buffer).metadata();
+    const width = metadata.width ?? 0;
+    const height = metadata.height ?? 0;
+    if (
+      !hasWebpHeader ||
+      metadata.format !== 'webp' ||
+      width < 1 ||
+      height < 1 ||
+      width > MAXIMUM_IMAGE_WIDTH ||
+      height > MAXIMUM_IMAGE_HEIGHT ||
+      width * height > MAXIMUM_IMAGE_PIXELS
+    ) {
+      throw new Error('Invalid image upload');
+    }
+
+    const images = this.getImages(itemId);
+    const ordinal = images.length;
+    const itemDirectory = path.resolve(this.#galleryRootPath, item.asset_key);
+    const rootPrefix = `${this.#galleryRootPath}${path.sep}`;
+    if (!itemDirectory.startsWith(rootPrefix)) {
+      throw new Error('Invalid image storage path');
+    }
+    fs.mkdirSync(itemDirectory, { recursive: true });
+    const storageKey = `${item.asset_key}/${ordinal}.webp`;
+    const finalPath = path.resolve(this.#galleryRootPath, storageKey);
+    const temporaryPath = path.join(itemDirectory, `.${randomUUID()}.tmp`);
+    fs.writeFileSync(temporaryPath, buffer, { flag: 'wx' });
+
+    try {
+      const transaction = this.#database.transaction(
+        (): ImageMutationResult => {
+          fs.renameSync(temporaryPath, finalPath);
+          const insert = this.#database
+            .prepare(
+              'INSERT INTO catalog_images (item_id, ordinal, storage_key, mime_type, byte_size, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            )
+            .run(
+              itemId,
+              ordinal,
+              storageKey,
+              'image/webp',
+              buffer.byteLength,
+              width,
+              height,
+              now,
+            );
+          const revisionUpdate = this.#database
+            .prepare(
+              'UPDATE catalog_items SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?',
+            )
+            .run(now, itemId, expectedRevision);
+          if (revisionUpdate.changes !== 1) {
+            throw new Error('Catalog item revision conflict');
+          }
+          const revisionRow = this.#database
+            .prepare('SELECT revision FROM catalog_items WHERE id = ?')
+            .get(itemId) as { revision: number };
+          return {
+            id: Number(insert.lastInsertRowid),
+            ordinal,
+            byteSize: buffer.byteLength,
+            mimeType: 'image/webp',
+            revision: revisionRow.revision,
+          };
+        },
+      );
+      return transaction();
+    } catch (error: unknown) {
+      fs.rmSync(temporaryPath, { force: true });
+      fs.rmSync(finalPath, { force: true });
+      throw error;
+    }
+  }
+
+  public deleteImage(
+    itemId: string,
+    imageId: number,
+    expectedRevision: number,
+    now: number,
+  ): CatalogMutationResult {
+    const item = this.getItemRow(itemId, false);
+    const image = this.#database
+      .prepare(
+        'SELECT storage_key FROM catalog_images WHERE id = ? AND item_id = ?',
+      )
+      .get(imageId, itemId) as { storage_key: string } | undefined;
+    if (item === undefined || image === undefined) {
+      return { ok: false, reason: 'not_found' };
+    }
+    if (item.revision !== expectedRevision) {
+      return { ok: false, reason: 'conflict' };
+    }
+    const transaction = this.#database.transaction(
+      (): CatalogMutationResult => {
+        this.#database
+          .prepare('DELETE FROM catalog_images WHERE id = ? AND item_id = ?')
+          .run(imageId, itemId);
+        this.normalizeOrdinals(itemId);
+        this.#database
+          .prepare(
+            'UPDATE catalog_items SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?',
+          )
+          .run(now, itemId, expectedRevision);
+        const row = this.getItemRow(itemId, false);
+        if (row === undefined) {
+          throw new CatalogLoadError('Deleted image item could not be loaded');
+        }
+        return {
+          ok: true,
+          item: this.toAdminItem(row),
+          oldRevision: expectedRevision,
+        };
+      },
+    );
+    const result = transaction();
+    const filePath = path.resolve(this.#galleryRootPath, image.storage_key);
+    const rootPrefix = `${this.#galleryRootPath}${path.sep}`;
+    if (filePath.startsWith(rootPrefix)) {
+      fs.rmSync(filePath, { force: true });
+    }
+    return result;
+  }
+
+  public reorderImage(
+    itemId: string,
+    imageId: number,
+    ordinal: number,
+    expectedRevision: number,
+    now: number,
+  ): CatalogMutationResult {
+    const item = this.getItemRow(itemId, false);
+    const images = this.getImages(itemId);
+    const imageIndex = images.findIndex(
+      (image): boolean => image.id === imageId,
+    );
+    if (
+      item === undefined ||
+      imageIndex < 0 ||
+      ordinal < 0 ||
+      ordinal >= images.length
+    ) {
+      return { ok: false, reason: 'not_found' };
+    }
+    if (item.revision !== expectedRevision) {
+      return { ok: false, reason: 'conflict' };
+    }
+    const reordered = [...images];
+    const [selected] = reordered.splice(imageIndex, 1);
+    if (selected === undefined) {
+      return { ok: false, reason: 'not_found' };
+    }
+    reordered.splice(ordinal, 0, selected);
+    const transaction = this.#database.transaction(
+      (): CatalogMutationResult => {
+        this.#database
+          .prepare(
+            'UPDATE catalog_images SET ordinal = ordinal + 1000000 WHERE item_id = ?',
+          )
+          .run(itemId);
+        reordered.forEach((image, index): void => {
+          this.#database
+            .prepare(
+              'UPDATE catalog_images SET ordinal = ? WHERE id = ? AND item_id = ?',
+            )
+            .run(index, image.id, itemId);
+        });
+        this.#database
+          .prepare(
+            'UPDATE catalog_items SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?',
+          )
+          .run(now, itemId, expectedRevision);
+        const row = this.getItemRow(itemId, false);
+        if (row === undefined) {
+          throw new CatalogLoadError(
+            'Reordered image item could not be loaded',
+          );
+        }
+        return {
+          ok: true,
+          item: this.toAdminItem(row),
+          oldRevision: expectedRevision,
+        };
+      },
+    );
+    return transaction();
+  }
+
+  private normalizeOrdinals(itemId: string): void {
+    const images = this.getImages(itemId);
+    this.#database
+      .prepare(
+        'UPDATE catalog_images SET ordinal = ordinal + 1000000 WHERE item_id = ?',
+      )
+      .run(itemId);
+    images.forEach((image, index): void => {
+      this.#database
+        .prepare(
+          'UPDATE catalog_images SET ordinal = ? WHERE id = ? AND item_id = ?',
+        )
+        .run(index, image.id, itemId);
+    });
   }
 
   private getItemRow(

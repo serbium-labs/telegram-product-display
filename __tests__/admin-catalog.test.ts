@@ -245,4 +245,61 @@ describe('SQLite catalog admin API', (): void => {
     expect(response.status).toBe(HTTP_SERVER_ERROR);
     expect(response.body).toEqual({ error: 'Catalog is unavailable' });
   });
+
+  it('uploads, reorders, and deletes WebP images safely', async (): Promise<void> => {
+    const { app } = await createContext();
+    const token = await adminToken(app);
+    const image = fs.readFileSync(
+      path.resolve(process.cwd(), 'data/gallery/forestView/0.webp'),
+    );
+    const unauthorized = await request(app)
+      .post('/api/v1/admin/catalog/items/forest-thicket/images')
+      .attach('image', image, {
+        filename: '../escape.webp',
+        contentType: 'image/webp',
+      })
+      .set('If-Match-Revision', '1');
+    const uploaded = await request(app)
+      .post('/api/v1/admin/catalog/items/forest-thicket/images')
+      .set('Authorization', `Bearer ${token}`)
+      .set('If-Match-Revision', '1')
+      .attach('image', image, {
+        filename: '../escape.webp',
+        contentType: 'image/webp',
+      });
+    const imageId = (uploaded.body as { image: { id: number } }).image.id;
+    const reordered = await request(app)
+      .patch(`/api/v1/admin/catalog/items/forest-thicket/images/${imageId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('If-Match-Revision', '2')
+      .send({ ordinal: 0 });
+    const deleted = await request(app)
+      .delete(`/api/v1/admin/catalog/items/forest-thicket/images/${imageId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('If-Match-Revision', '3');
+
+    expect(unauthorized.status).toBe(HTTP_UNAUTHORIZED);
+    expect(uploaded.status).toBe(HTTP_CREATED);
+    expect(
+      (uploaded.body as { image: { ordinal: number; mimeType: string } }).image,
+    ).toEqual(expect.objectContaining({ ordinal: 3, mimeType: 'image/webp' }));
+    expect(reordered.status).toBe(HTTP_OK);
+    expect(deleted.status).toBe(HTTP_NO_CONTENT);
+  });
+
+  it('rejects fake WebP uploads', async (): Promise<void> => {
+    const { app } = await createContext();
+    const token = await adminToken(app);
+    const response = await request(app)
+      .post('/api/v1/admin/catalog/items/forest-thicket/images')
+      .set('Authorization', `Bearer ${token}`)
+      .set('If-Match-Revision', '1')
+      .attach('image', Buffer.from('not-an-image'), {
+        filename: 'fake.webp',
+        contentType: 'image/webp',
+      });
+
+    expect(response.status).toBe(HTTP_BAD_REQUEST);
+    expect(response.body).toEqual({ error: 'Invalid WebP image' });
+  });
 });
