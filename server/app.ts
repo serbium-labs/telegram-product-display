@@ -163,6 +163,19 @@ export function createApp(dependencies: AppDependencies = {}): Express {
     createPurchaseIntentRouter(catalogRepositoryResult, purchaseConfiguration),
   );
 
+  app.get(
+    `${API_PREFIX}/health`,
+    (_request: Request, response: Response): void => {
+      response.type('text/plain').send(API_STATUS_MESSAGE);
+    },
+  );
+
+  if (process.env.NODE_ENV === PRODUCTION_ENVIRONMENT) {
+    app.use(express.static(CLIENT_DIST_PATH));
+    app.get('/admin', sendClientEntry);
+    app.get('/admin/{*path}', sendClientEntry);
+  }
+
   if (authConfiguration !== null) {
     app.use(createAdminAuthRouter(database, authConfiguration));
     app.use(
@@ -174,13 +187,6 @@ export function createApp(dependencies: AppDependencies = {}): Express {
     );
   }
 
-  app.get(
-    `${API_PREFIX}/health`,
-    (_request: Request, response: Response): void => {
-      response.type('text/plain').send(API_STATUS_MESSAGE);
-    },
-  );
-
   app.use(API_PREFIX, (_request: Request, response: Response): void => {
     response
       .status(NOT_FOUND_STATUS_CODE)
@@ -188,7 +194,6 @@ export function createApp(dependencies: AppDependencies = {}): Express {
   });
 
   if (process.env.NODE_ENV === PRODUCTION_ENVIRONMENT) {
-    app.use(express.static(CLIENT_DIST_PATH));
     app.get('/{*path}', sendClientEntry);
   }
 
