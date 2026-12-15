@@ -100,14 +100,14 @@ export function createAdminCatalogRouter(
   });
 
   router.get(
-    '/api/v1/admin/catalog/items',
+    '/catalog/items',
     (_request: Request, response: Response): void => {
       response.json({ items: repository.listAdminItems() });
     },
   );
 
   router.get(
-    '/api/v1/admin/catalog/items/:id',
+    '/catalog/items/:id',
     (request: Request<{ id: string }>, response: Response): void => {
       const item = repository.getAdminItem(request.params.id);
       if (item === null) {
@@ -119,7 +119,7 @@ export function createAdminCatalogRouter(
   );
 
   router.post(
-    '/api/v1/admin/catalog/items',
+    '/catalog/items',
     (request: Request, response: Response): void => {
       const parsed = itemFieldsSchema.safeParse(request.body);
       if (!parsed.success) {
@@ -148,7 +148,7 @@ export function createAdminCatalogRouter(
   );
 
   router.patch(
-    '/api/v1/admin/catalog/items/:id',
+    '/catalog/items/:id',
     (request: Request<{ id: string }>, response: Response): void => {
       const expectedRevision = revisionSchema.safeParse(readRevision(request));
       const parsed = patchSchema.safeParse(request.body);
@@ -229,11 +229,11 @@ export function createAdminCatalogRouter(
     };
   }
 
-  router.post('/api/v1/admin/catalog/items/:id/hide', visibilityRoute(false));
-  router.post('/api/v1/admin/catalog/items/:id/show', visibilityRoute(true));
+  router.post('/catalog/items/:id/hide', visibilityRoute(false));
+  router.post('/catalog/items/:id/show', visibilityRoute(true));
 
   router.post(
-    '/api/v1/admin/catalog/items/:id/images',
+    '/catalog/items/:id/images',
     upload.single('image'),
     async (
       request: Request<{ id: string }>,
@@ -286,7 +286,7 @@ export function createAdminCatalogRouter(
   );
 
   router.delete(
-    '/api/v1/admin/catalog/items/:id/images/:imageId',
+    '/catalog/items/:id/images/:imageId',
     (
       request: Request<{ id: string; imageId: string }>,
       response: Response,
@@ -333,7 +333,7 @@ export function createAdminCatalogRouter(
   );
 
   router.patch(
-    '/api/v1/admin/catalog/items/:id/images/:imageId',
+    '/catalog/items/:id/images/:imageId',
     (
       request: Request<{ id: string; imageId: string }>,
       response: Response,

@@ -2,6 +2,7 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api';
 const AUTH_ENDPOINT = `${API_BASE_URL}/v1/admin/auth`;
 let accessToken: string | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
+export const AUTH_EXPIRED_EVENT = 'admin-auth-expired';
 const UNAUTHORIZED_STATUS = 401;
 const NO_CONTENT_STATUS = 204;
 
@@ -101,6 +102,10 @@ async function requestJson<T>(
     (await refreshAccessToken())
   ) {
     return requestJson<T>(endpoint, init, false);
+  }
+  if (response.status === UNAUTHORIZED_STATUS) {
+    accessToken = null;
+    window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
   }
   if (!response.ok) {
     throw new AdminApiError(response.status);

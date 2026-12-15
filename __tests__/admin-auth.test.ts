@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import request, { type Response } from 'supertest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../server/app.js';
 import { hashPassword } from '../server/auth/password-hasher.js';
@@ -29,6 +29,7 @@ const AUTH_CONFIGURATION: AuthConfiguration = {
   secureCookies: false,
 };
 const HTTP_OK = 200;
+const HTTP_FORBIDDEN = 403;
 const HTTP_NO_CONTENT = 204;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_TOO_MANY_REQUESTS = 429;
@@ -78,7 +79,55 @@ function closeContext(context: TestContext): void {
 }
 
 afterEach((): void => {
+  vi.unstubAllEnvs();
   contexts.splice(0).forEach(closeContext);
+});
+
+it('allows explicitly configured admin origins and rejects foreign origins', async (): Promise<void> => {
+  vi.stubEnv(
+    'ADMIN_ALLOWED_ORIGINS',
+    'http://localhost:3000, https://admin.example',
+  );
+  const { app } = await createContext();
+  for (const origin of ['http://localhost:3000', 'https://admin.example']) {
+    const response = await request(app)
+      .post('/api/v1/admin/auth/login')
+      .set('Origin', origin)
+      .send({ username: USERNAME, password: PASSWORD });
+    expect(response.status).toBe(HTTP_OK);
+  }
+  for (const endpoint of [
+    '/api/v1/admin/auth/login',
+    '/api/v1/admin/catalog/items',
+  ]) {
+    const response = await request(app)
+      .post(endpoint)
+      .set('Origin', 'https://foreign.example');
+    expect(response.status).toBe(HTTP_FORBIDDEN);
+  }
+});
+
+it('does not implicitly allow localhost', async (): Promise<void> => {
+  vi.stubEnv('ADMIN_ALLOWED_ORIGINS', '');
+  const { app } = await createContext();
+  const response = await request(app)
+    .post('/api/v1/admin/auth/login')
+    .set('Origin', 'http://localhost:3000')
+    .send({ username: USERNAME, password: PASSWORD });
+  expect(response.status).toBe(HTTP_FORBIDDEN);
+});
+
+it('serves public production deep links without admin authentication', async (): Promise<void> => {
+  vi.stubEnv('NODE_ENV', 'production');
+  const { app } = await createContext();
+  for (const route of ['/', '/item/forest-thicket', '/admin']) {
+    const response = await request(app).get(route);
+    expect(response.status).toBe(HTTP_OK);
+    expect(response.type).toBe('text/html');
+    expect(response.text).toContain('id="root"');
+  }
+  const response = await request(app).get('/api/v1/admin/catalog/items');
+  expect(response.status).toBe(HTTP_UNAUTHORIZED);
 });
 
 async function login(app: ReturnType<typeof createApp>): Promise<Response> {

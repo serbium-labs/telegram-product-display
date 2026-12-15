@@ -68,17 +68,29 @@ export function createAdminAuthMiddleware(
 }
 
 export function requireSameOrigin(
-  allowedOrigin: string | null,
+  rawOrigins: string = process.env.ADMIN_ALLOWED_ORIGINS ?? '',
 ): (request: Request, response: Response, next: NextFunction) => void {
+  const allowedOrigins = rawOrigins
+    .split(',')
+    .map((value): string => value.trim())
+    .filter(Boolean);
+  for (const origin of allowedOrigins) {
+    const url = new URL(origin);
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) {
+      throw new Error(
+        'ADMIN_ALLOWED_ORIGINS must contain HTTP(S) origins without paths',
+      );
+    }
+  }
   return (request: Request, response: Response, next: NextFunction): void => {
-    if (allowedOrigin === null) {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
       next();
       return;
     }
 
     const origin = request.get('Origin');
 
-    if (origin !== undefined && origin !== allowedOrigin) {
+    if (origin !== undefined && !allowedOrigins.includes(origin)) {
       response
         .status(FORBIDDEN_STATUS)
         .json({ error: 'Origin is not allowed' });

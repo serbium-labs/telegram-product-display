@@ -69,6 +69,10 @@ Production requires:
 - `COOKIE_SECURE=true`;
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_TARGET_USERNAME`, and an HTTPS
   `PUBLIC_APP_URL` when purchase handoff is enabled;
+  `PUBLIC_APP_URL` is used only for public absolute links and purchase previews and must use HTTPS in production.
+  Set `ADMIN_ALLOWED_ORIGINS` separately to a comma-separated list of exact admin origins (scheme, host, optional port; no paths or trailing slash).
+  For local Docker testing, explicitly set `ADMIN_ALLOWED_ORIGINS=http://localhost:3000`, while keeping `PUBLIC_APP_URL` set to the current public HTTPS URL.
+  Production has no implicit localhost allowance. An empty allowlist rejects requests carrying an Origin header; clients without Origin still require the existing authentication and cookie protections.
 - persistent storage for `SQLITE_DATABASE_PATH` and `GALLERY_ROOT_PATH`.
 
 The Docker image runs the compiled, idempotent migration/import command before

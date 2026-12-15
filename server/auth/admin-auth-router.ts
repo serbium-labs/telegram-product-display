@@ -141,12 +141,7 @@ export function createAdminAuthRouter(
     LOGIN_RATE_WINDOW_MS,
   );
   const requireAuth = createAdminAuthMiddleware(database, configuration);
-  const allowedOrigin =
-    process.env.PUBLIC_APP_URL === undefined
-      ? null
-      : new URL(process.env.PUBLIC_APP_URL).origin;
-
-  router.use(requireSameOrigin(allowedOrigin));
+  router.use('/api/v1/admin/auth', requireSameOrigin());
 
   router.post(
     '/api/v1/admin/auth/login',

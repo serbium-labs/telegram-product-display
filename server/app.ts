@@ -25,6 +25,7 @@ import {
   type SQLiteDatabase,
 } from './db/database.js';
 import { createAdminAuthRouter } from './auth/admin-auth-router.js';
+import { requireSameOrigin } from './auth/auth-middleware.js';
 import {
   resolveAuthConfiguration,
   type AuthConfiguration,
@@ -177,8 +178,10 @@ export function createApp(dependencies: AppDependencies = {}): Express {
   }
 
   if (authConfiguration !== null) {
+    app.use('/api/v1/admin', requireSameOrigin());
     app.use(createAdminAuthRouter(database, authConfiguration));
     app.use(
+      '/api/v1/admin',
       createAdminCatalogRouter(
         database,
         authConfiguration,

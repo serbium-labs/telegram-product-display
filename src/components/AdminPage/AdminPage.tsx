@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent, type ReactElement } from 'react';
 
 import {
   AdminApiError,
+  AUTH_EXPIRED_EVENT,
   bootstrap,
   createItem,
   deleteImage,
@@ -21,6 +22,13 @@ import {
   type AdminUserSafe,
 } from '../../admin/admin-api';
 import styles from './AdminPage.module.css';
+import {
+  dateInput,
+  moneyInput,
+  parseDate,
+  parseMoney,
+} from '../../admin/form-values';
+import { formatMoney } from '../../utils/format-money';
 
 const DEFAULT_ITEM_FORM = {
   name: '',
@@ -37,7 +45,9 @@ function errorMessage(error: unknown): string {
     if (error.status === 409)
       return 'Данные устарели. Перезагрузите позицию и повторите изменение.';
     if (error.status === 429) return 'Слишком много попыток. Попробуйте позже.';
+    if (error.status >= 500) return 'Ошибка сервера. Попробуйте позже.';
   }
+  if (error instanceof TypeError) return 'Ошибка сети. Проверьте подключение.';
   return 'Не удалось выполнить операцию.';
 }
 
@@ -58,7 +68,11 @@ function LoginScreen({
     try {
       onLogin(await login(username, password));
     } catch (caught: unknown) {
-      setError(errorMessage(caught));
+      setError(
+        caught instanceof AdminApiError && caught.status === 401
+          ? 'Неверный логин или пароль'
+          : errorMessage(caught),
+      );
     } finally {
       setLoading(false);
     }
@@ -92,7 +106,13 @@ function LoginScreen({
             {error}
           </p>
         )}
-        <button disabled={loading}>{loading ? 'Вход…' : 'Войти'}</button>
+        <button
+          className={styles.primary}
+          disabled={loading}
+          aria-busy={loading}
+        >
+          {loading ? 'Вход…' : 'Войти'}
+        </button>
       </form>
     </main>
   );
@@ -121,15 +141,22 @@ function ItemForm({
   );
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [price, setPrice] = useState(() => moneyInput(form.amountMinor));
+  const [date, setDate] = useState(() => dateInput(form.paintedAt));
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     setLoading(true);
     setError('');
     try {
+      const payload = {
+        ...form,
+        amountMinor: parseMoney(price),
+        paintedAt: parseDate(date),
+      };
       const saved =
         item === null
-          ? await createItem({ id: `item-${Date.now()}`, ...form })
-          : await patchItem(item.id, item.revision, form);
+          ? await createItem({ id: `item-${Date.now()}`, ...payload })
+          : await patchItem(item.id, item.revision, payload);
       onSaved(saved);
     } catch (caught: unknown) {
       setError(errorMessage(caught));
@@ -161,25 +188,21 @@ function ItemForm({
         />
       </label>
       <label>
-        Цена (копейки)
+        Цена (₽)
         <input
-          type="number"
-          min="0"
-          value={form.amountMinor}
-          onChange={(event): void =>
-            setForm({ ...form, amountMinor: Number(event.target.value) })
-          }
+          type="text"
+          inputMode="decimal"
+          value={price}
+          onChange={(event): void => setPrice(event.target.value)}
           required
         />
       </label>
       <label>
         Дата создания
         <input
-          type="number"
-          value={form.paintedAt}
-          onChange={(event): void =>
-            setForm({ ...form, paintedAt: Number(event.target.value) })
-          }
+          type="date"
+          value={date}
+          onChange={(event): void => setDate(event.target.value)}
           required
         />
       </label>
@@ -326,9 +349,11 @@ function AdminDashboard({
   }
   async function save(item: AdminItem): Promise<void> {
     setItems((current): readonly AdminItem[] =>
-      current.map((candidate): AdminItem =>
-        candidate.id === item.id ? item : candidate,
-      ),
+      current.some((candidate): boolean => candidate.id === item.id)
+        ? current.map((candidate): AdminItem =>
+            candidate.id === item.id ? item : candidate,
+          )
+        : [item, ...current],
     );
     setEditing(undefined);
   }
@@ -382,9 +407,7 @@ function AdminDashboard({
               )}
             </div>
             <p>{item.description}</p>
-            <p>
-              {item.price.amountMinor} {item.price.currency}
-            </p>
+            <p>{formatMoney(item.price)}</p>
             <div className={styles.actions}>
               <button onClick={(): void => setEditing(item)}>Изменить</button>
               <button
@@ -428,7 +451,9 @@ function AdminDashboard({
           </div>
         ))}
         <button
+          className={styles.danger}
           onClick={(): void => {
+            if (!window.confirm('Отозвать все остальные сессии?')) return;
             void revokeAllSessions(true)
               .then((): Promise<readonly AdminSession[]> => fetchSessions())
               .then(setSessions);
@@ -444,6 +469,11 @@ function AdminDashboard({
 export function AdminPage(): ReactElement {
   const [user, setUser] = useState<AdminUserSafe | null>(null);
   const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    const expire = (): void => setUser(null);
+    window.addEventListener(AUTH_EXPIRED_EVENT, expire);
+    return (): void => window.removeEventListener(AUTH_EXPIRED_EVENT, expire);
+  }, []);
   useEffect((): void => {
     void bootstrap()
       .then(setUser)
