@@ -24,6 +24,8 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-server ./dist-server
 COPY --from=build /app/data ./data
 
+RUN mkdir -p /app/runtime-data && chown node:node /app/runtime-data
+
 USER node
 
 EXPOSE 3000
