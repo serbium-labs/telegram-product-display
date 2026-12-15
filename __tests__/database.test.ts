@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { importCatalog } from '../server/catalog/catalog-importer.js';
 import {
+  applyDatabaseMigrations,
+  databaseSchemaVersion,
+} from '../server/db/migrations.js';
+import {
   openMigratedDatabase,
   type SQLiteDatabase,
 } from '../server/db/database.js';
@@ -15,6 +19,8 @@ const EXPECTED_BUSY_TIMEOUT_MILLISECONDS = 5_000;
 const FIRST_IMPORT_TIME = 100;
 const SECOND_IMPORT_TIME = 200;
 const THIRD_IMPORT_TIME = 300;
+const EXPECTED_SCHEMA_VERSION = databaseSchemaVersion;
+const UPGRADED_SCHEMA_VERSION = 2;
 
 function createDatabase(): SQLiteDatabase {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-shop-db-'));
@@ -38,7 +44,9 @@ describe('SQLite database layer', (): void => {
   it('creates the versioned schema and enables required pragmas', (): void => {
     const database = createDatabase();
 
-    expect(database.pragma('user_version', { simple: true })).toBe(1);
+    expect(database.pragma('user_version', { simple: true })).toBe(
+      EXPECTED_SCHEMA_VERSION,
+    );
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(database.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(database.pragma('busy_timeout', { simple: true })).toBe(
@@ -54,10 +62,30 @@ describe('SQLite database layer', (): void => {
     expect(tables.map(({ name }): string => name)).toEqual([
       'admin_users',
       'audit_events',
+      'auth_refresh_tokens',
       'auth_sessions',
       'catalog_images',
       'catalog_items',
     ]);
+    database.close();
+  });
+
+  it('upgrades a version 1 database to version 2', (): void => {
+    const database = createDatabase();
+    database.exec('DROP TABLE auth_refresh_tokens');
+    database.pragma('user_version = 1');
+
+    applyDatabaseMigrations(database);
+
+    expect(database.pragma('user_version', { simple: true })).toBe(
+      UPGRADED_SCHEMA_VERSION,
+    );
+    const table = database
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'auth_refresh_tokens'",
+      )
+      .get() as { name: string } | undefined;
+    expect(table?.name).toBe('auth_refresh_tokens');
     database.close();
   });
 

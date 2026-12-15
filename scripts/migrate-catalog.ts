@@ -1,7 +1,10 @@
 import 'dotenv/config';
 
 import { importCatalog } from '../server/catalog/catalog-importer.js';
-import { openMigratedDatabase, resolveDatabasePath } from '../server/db/database.js';
+import {
+  openMigratedDatabase,
+  resolveDatabasePath,
+} from '../server/db/database.js';
 import { resolveCatalogPaths } from '../server/config.js';
 
 const databasePath = resolveDatabasePath(process.env.SQLITE_DATABASE_PATH);

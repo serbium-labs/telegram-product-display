@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from './database.js';
 
 const INITIAL_SCHEMA_VERSION = 0;
-const LATEST_SCHEMA_VERSION = 1;
+const LATEST_SCHEMA_VERSION = 2;
 
 const INITIAL_SCHEMA_SQL = `
 CREATE TABLE admin_users (
@@ -84,6 +84,30 @@ interface Migration {
 
 const MIGRATIONS: readonly Migration[] = [
   { version: 1, sql: INITIAL_SCHEMA_SQL },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE auth_refresh_tokens (
+        id INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES auth_sessions(id) ON DELETE CASCADE,
+        family_id TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at INTEGER,
+        revoked_at INTEGER,
+        UNIQUE (session_id, id),
+        CHECK (expires_at >= created_at),
+        CHECK (used_at IS NULL OR used_at >= created_at),
+        CHECK (revoked_at IS NULL OR revoked_at >= created_at)
+      );
+
+      CREATE INDEX auth_refresh_tokens_session_idx
+        ON auth_refresh_tokens(session_id, created_at);
+      CREATE INDEX auth_refresh_tokens_family_idx
+        ON auth_refresh_tokens(family_id, created_at);
+    `,
+  },
 ];
 
 function readUserVersion(database: SQLiteDatabase): number {

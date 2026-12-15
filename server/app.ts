@@ -19,6 +19,16 @@ import {
 } from './config.js';
 import { createPurchaseIntentRouter } from './purchase/purchase-intent-router.js';
 import { setSecurityHeaders } from './security/security-headers.js';
+import {
+  openMigratedDatabase,
+  resolveDatabasePath,
+  type SQLiteDatabase,
+} from './db/database.js';
+import { createAdminAuthRouter } from './auth/admin-auth-router.js';
+import {
+  resolveAuthConfiguration,
+  type AuthConfiguration,
+} from './auth/auth-config.js';
 
 const API_PREFIX = '/api';
 const API_STATUS_MESSAGE = 'API is running';
@@ -33,6 +43,30 @@ const PRODUCTION_ENVIRONMENT = 'production';
 export interface AppDependencies {
   readonly catalogRepositoryResult?: CatalogRepositoryResult;
   readonly purchaseConfiguration?: PurchaseConfiguration | null;
+  readonly database?: SQLiteDatabase;
+  readonly authConfiguration?: AuthConfiguration | null;
+}
+
+function resolveOptionalAuthConfiguration(
+  dependencies: AppDependencies,
+): AuthConfiguration | null {
+  if (dependencies.authConfiguration !== undefined) {
+    return dependencies.authConfiguration;
+  }
+
+  if (process.env.NODE_ENV === PRODUCTION_ENVIRONMENT) {
+    return resolveAuthConfiguration();
+  }
+
+  const hasConfiguredJwtSecret =
+    typeof process.env.JWT_SECRET === 'string' &&
+    process.env.JWT_SECRET.length > 0;
+
+  if (!hasConfiguredJwtSecret) {
+    return null;
+  }
+
+  return resolveAuthConfiguration();
 }
 
 function isJsonSyntaxError(error: unknown): boolean {
@@ -101,6 +135,10 @@ export function createApp(dependencies: AppDependencies = {}): Express {
     hasInjectedPurchaseConfiguration
       ? (dependencies.purchaseConfiguration ?? null)
       : resolvePurchaseConfiguration();
+  const database: SQLiteDatabase =
+    dependencies.database ??
+    openMigratedDatabase(resolveDatabasePath(process.env.SQLITE_DATABASE_PATH));
+  const authConfiguration = resolveOptionalAuthConfiguration(dependencies);
 
   app.disable('x-powered-by');
   app.use(setSecurityHeaders);
@@ -109,6 +147,10 @@ export function createApp(dependencies: AppDependencies = {}): Express {
   app.use(
     createPurchaseIntentRouter(catalogRepositoryResult, purchaseConfiguration),
   );
+
+  if (authConfiguration !== null) {
+    app.use(createAdminAuthRouter(database, authConfiguration));
+  }
 
   app.get(
     `${API_PREFIX}/health`,
