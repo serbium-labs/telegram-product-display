@@ -17,6 +17,7 @@
   },
   "include": [
     "server/**/*.ts",
+    "scripts/**/*.ts",
     "src/types/catalog.ts",
     "src/utils/format-money.ts"
   ]

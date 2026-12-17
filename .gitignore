@@ -10,6 +10,13 @@ lerna-debug.log*
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Runtime data
+/data/gallery/*/*
+!/data/gallery/forestView/0.webp
+!/data/gallery/forestView/1.webp
+!/data/gallery/forestView/2.webp
+!/data/gallery/oceanView/0.webp
+!/data/gallery/oceanView/1.webp
+!/data/gallery/oceanView/2.webp
 pids
 *.pid
 *.seed
@@ -69,6 +76,15 @@ web_modules/
 .env
 .env.*
 !.env.example
+
+# SQLite runtime data
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
+*.bak
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache

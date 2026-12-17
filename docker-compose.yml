@@ -9,7 +9,19 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
       TELEGRAM_TARGET_USERNAME: ${TELEGRAM_TARGET_USERNAME}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL}
+      ADMIN_ALLOWED_ORIGINS: ${ADMIN_ALLOWED_ORIGINS:-}
       TELEGRAM_INIT_DATA_MAX_AGE_SECONDS: ${TELEGRAM_INIT_DATA_MAX_AGE_SECONDS:-3600}
+      SQLITE_DATABASE_PATH: /app/runtime-data/app.sqlite
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-telegram-shop}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-telegram-shop-admin}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
     ports:
       - '3000:3000'
+    volumes:
+      - app-runtime-data:/app/runtime-data
+      - ./data:/app/data
     restart: unless-stopped
+
+volumes:
+  app-runtime-data:

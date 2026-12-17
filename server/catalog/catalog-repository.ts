@@ -44,9 +44,15 @@ interface ItemImageManifest {
   readonly preview: ImageRecord;
 }
 
+export interface CatalogRepositoryPort {
+  getCatalog(): CatalogResponse;
+  getItem(itemId: string): ItemDetails | null;
+  getImageFilePath(itemId: string, fileName: string): string | null;
+}
+
 export interface CatalogRepositoryResultSuccess {
   readonly ok: true;
-  readonly repository: CatalogRepository;
+  readonly repository: CatalogRepositoryPort;
 }
 
 export interface CatalogRepositoryResultFailure {

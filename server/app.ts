@@ -8,10 +8,10 @@ import path from 'node:path';
 
 import type { ApiErrorResponse } from '../src/types/catalog.js';
 import { createCatalogRouter } from './catalog/catalog-router.js';
-import {
-  loadCatalogRepository,
-  type CatalogRepositoryResult,
-} from './catalog/catalog-repository.js';
+import type { CatalogRepositoryResult } from './catalog/catalog-repository.js';
+import { CatalogLoadError } from './catalog/catalog-errors.js';
+import { SQLiteCatalogRepository } from './catalog/sqlite-catalog-repository.js';
+import { createAdminCatalogRouter } from './catalog/admin-catalog-router.js';
 import { resolveCatalogPaths, type CatalogPaths } from './config.js';
 import {
   resolvePurchaseConfiguration,
@@ -19,6 +19,17 @@ import {
 } from './config.js';
 import { createPurchaseIntentRouter } from './purchase/purchase-intent-router.js';
 import { setSecurityHeaders } from './security/security-headers.js';
+import {
+  openMigratedDatabase,
+  resolveDatabasePath,
+  type SQLiteDatabase,
+} from './db/database.js';
+import { createAdminAuthRouter } from './auth/admin-auth-router.js';
+import { requireSameOrigin } from './auth/auth-middleware.js';
+import {
+  resolveAuthConfiguration,
+  type AuthConfiguration,
+} from './auth/auth-config.js';
 
 const API_PREFIX = '/api';
 const API_STATUS_MESSAGE = 'API is running';
@@ -33,6 +44,48 @@ const PRODUCTION_ENVIRONMENT = 'production';
 export interface AppDependencies {
   readonly catalogRepositoryResult?: CatalogRepositoryResult;
   readonly purchaseConfiguration?: PurchaseConfiguration | null;
+  readonly database?: SQLiteDatabase;
+  readonly authConfiguration?: AuthConfiguration | null;
+}
+
+function resolveOptionalAuthConfiguration(
+  dependencies: AppDependencies,
+): AuthConfiguration | null {
+  if (dependencies.authConfiguration !== undefined) {
+    return dependencies.authConfiguration;
+  }
+
+  if (process.env.NODE_ENV === PRODUCTION_ENVIRONMENT) {
+    return resolveAuthConfiguration();
+  }
+
+  const hasConfiguredJwtSecret =
+    typeof process.env.JWT_SECRET === 'string' &&
+    process.env.JWT_SECRET.length > 0;
+
+  if (!hasConfiguredJwtSecret) {
+    return null;
+  }
+
+  return resolveAuthConfiguration();
+}
+
+function createSQLiteCatalogResult(
+  database: SQLiteDatabase,
+  galleryRootPath: string,
+): CatalogRepositoryResult {
+  const repository = new SQLiteCatalogRepository(database, galleryRootPath);
+
+  if (!repository.isAvailable()) {
+    return {
+      ok: false,
+      error: new CatalogLoadError(
+        'SQLite catalog is empty; import is required',
+      ),
+    };
+  }
+
+  return { ok: true, repository };
 }
 
 function isJsonSyntaxError(error: unknown): boolean {
@@ -89,18 +142,19 @@ function sendClientEntry(
 export function createApp(dependencies: AppDependencies = {}): Express {
   const app: Express = express();
   const catalogPaths: CatalogPaths = resolveCatalogPaths();
-  const catalogRepositoryResult: CatalogRepositoryResult =
-    dependencies.catalogRepositoryResult ??
-    loadCatalogRepository(
-      catalogPaths.catalogFilePath,
-      catalogPaths.galleryRootPath,
-    );
   const hasInjectedPurchaseConfiguration: boolean =
     Object.prototype.hasOwnProperty.call(dependencies, 'purchaseConfiguration');
   const purchaseConfiguration: PurchaseConfiguration | null =
     hasInjectedPurchaseConfiguration
       ? (dependencies.purchaseConfiguration ?? null)
       : resolvePurchaseConfiguration();
+  const database: SQLiteDatabase =
+    dependencies.database ??
+    openMigratedDatabase(resolveDatabasePath(process.env.SQLITE_DATABASE_PATH));
+  const authConfiguration = resolveOptionalAuthConfiguration(dependencies);
+  const catalogRepositoryResult: CatalogRepositoryResult =
+    dependencies.catalogRepositoryResult ??
+    createSQLiteCatalogResult(database, catalogPaths.galleryRootPath);
 
   app.disable('x-powered-by');
   app.use(setSecurityHeaders);
@@ -117,6 +171,25 @@ export function createApp(dependencies: AppDependencies = {}): Express {
     },
   );
 
+  if (process.env.NODE_ENV === PRODUCTION_ENVIRONMENT) {
+    app.use(express.static(CLIENT_DIST_PATH));
+    app.get('/admin', sendClientEntry);
+    app.get('/admin/{*path}', sendClientEntry);
+  }
+
+  if (authConfiguration !== null) {
+    app.use('/api/v1/admin', requireSameOrigin());
+    app.use(createAdminAuthRouter(database, authConfiguration));
+    app.use(
+      '/api/v1/admin',
+      createAdminCatalogRouter(
+        database,
+        authConfiguration,
+        new SQLiteCatalogRepository(database, catalogPaths.galleryRootPath),
+      ),
+    );
+  }
+
   app.use(API_PREFIX, (_request: Request, response: Response): void => {
     response
       .status(NOT_FOUND_STATUS_CODE)
@@ -124,7 +197,6 @@ export function createApp(dependencies: AppDependencies = {}): Express {
   });
 
   if (process.env.NODE_ENV === PRODUCTION_ENVIRONMENT) {
-    app.use(express.static(CLIENT_DIST_PATH));
     app.get('/{*path}', sendClientEntry);
   }
 
